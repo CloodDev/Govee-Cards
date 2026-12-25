@@ -7,6 +7,7 @@ A collection of custom Lovelace cards for [Home Assistant](https://www.home-assi
 | Card | Type | Description |
 | --- | --- | --- |
 | Example Card | `custom:example-card` | Shows an entity's icon, name and state. Includes a visual editor. |
+| Govee Light Card | `custom:govee-light-card` | On/off toggle, brightness slider and colour swatches/picker for a Govee (or any RGB) light. Includes a visual editor. |
 
 ## Installation
 
@@ -33,6 +34,18 @@ type: custom:example-card
 entity: sun.sun
 name: Sun          # optional
 show_icon: true    # optional
+```
+
+```yaml
+type: custom:govee-light-card
+entity: light.govee_strip
+name: Living Room LEDs   # optional
+show_brightness: true    # optional
+show_color: true         # optional
+colors:                  # optional preset swatches
+  - "#ff0000"
+  - "#00ff00"
+  - "#0000ff"
 ```
 
 ## Development

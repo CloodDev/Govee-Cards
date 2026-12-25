@@ -2,6 +2,7 @@ import { version } from "../package.json";
 
 // Import each card here so it is bundled into dist/ha-custom-cards.js
 import "./cards/example-card/example-card";
+import "./cards/govee-light/govee-light";
 
 console.info(
   `%c HA-CUSTOM-CARDS %c v${version} `,
