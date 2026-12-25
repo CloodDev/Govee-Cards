@@ -82,7 +82,13 @@ src/
 
 ### Releasing
 
-Bump `version` in `package.json`, then create a GitHub release (e.g. `v0.2.0`). The **Release** workflow builds the bundle and attaches `ha-custom-cards.js` to the release, which is what the Marketplace installs (configured via `hacs.json`, which the Marketplace still uses).
+Releases are automatic. Every push to `main` runs the **Release** workflow, which:
+
+1. bumps the version in `package.json` (patch by default, e.g. `0.1.0` → `0.1.1`),
+2. commits and tags it (`chore(release): v0.1.1 [skip ci]`),
+3. builds the bundle and publishes a GitHub release with `ha-custom-cards.js` attached — this is what the Marketplace installs (configured via `hacs.json`).
+
+For a bigger bump, put `#minor` or `#major` in the commit message, or run the workflow manually (**Actions → Release → Run workflow**) and pick the bump type. Don't edit `version` by hand; run `git pull` after pushing to get the bump commit.
 
 ## License
 

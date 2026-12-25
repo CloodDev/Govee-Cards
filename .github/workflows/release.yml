@@ -1,24 +1,83 @@
 name: Release
 
+# Every push to main bumps the version in package.json, tags it and publishes a
+# GitHub release with dist/ha-custom-cards.js attached.
+#
+# Bump type (default: patch):
+#   - put "#minor" or "#major" in the commit message, or
+#   - run this workflow manually (Actions -> Release -> Run workflow) and pick one.
+#
+# The bump commit contains "[skip ci]", so it doesn't trigger another release.
+
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 
 permissions:
   contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+
       - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+
+      - name: Determine bump type
+        id: bump
+        env:
+          INPUT_BUMP: ${{ inputs.bump }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          bump="${INPUT_BUMP:-patch}"
+          if [ -z "$INPUT_BUMP" ]; then
+            case "$COMMIT_MSG" in
+              *"#major"*) bump=major ;;
+              *"#minor"*) bump=minor ;;
+            esac
+          fi
+          echo "type=$bump" >> "$GITHUB_OUTPUT"
+
+      - name: Bump version
+        id: version
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          tag=$(npm version "${{ steps.bump.outputs.type }}" -m "chore(release): %s [skip ci]")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # Build after the bump so the bundle logs the new version.
       - run: npm run build
-      - name: Upload bundle to release
+
+      - name: Push commit and tag
+        run: git push origin HEAD:main --follow-tags
+
+      - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" dist/ha-custom-cards.js --clobber
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" dist/ha-custom-cards.js \
+            --title "${{ steps.version.outputs.tag }}" \
+            --generate-notes
