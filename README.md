@@ -10,10 +10,15 @@ A collection of custom Lovelace cards for [Home Assistant](https://www.home-assi
 
 ## Installation
 
-### HACS (recommended)
+### Home Assistant Marketplace (recommended, HA 2026.11+)
 
-1. HACS → ⋮ → **Custom repositories** → add `https://github.com/CloodDev/ha-custom-cards`, category **Dashboard**.
-2. Install **HA Custom Cards** and reload the browser.
+1. Go to **Settings → Marketplace** (accept the community content notice on first visit).
+2. ⋮ → **Repositories** → **Add** `https://github.com/CloodDev/ha-custom-cards`, category **Dashboard**. You'll be asked to connect GitHub if you haven't yet.
+3. Open **HA Custom Cards**, click **Install**, and reload the browser.
+
+The Marketplace adds the dashboard resource (`/local/community/ha-custom-cards/ha-custom-cards.js`) for you.
+
+> On Home Assistant 2026.10 or older, the same steps work through HACS (HACS → ⋮ → **Custom repositories**). Existing HACS installs migrate to the Marketplace automatically when you upgrade.
 
 ### Manual
 
@@ -64,7 +69,7 @@ src/
 
 ### Releasing
 
-Bump `version` in `package.json`, then create a GitHub release (e.g. `v0.2.0`). The **Release** workflow builds the bundle and attaches `ha-custom-cards.js` to the release, which is what HACS installs.
+Bump `version` in `package.json`, then create a GitHub release (e.g. `v0.2.0`). The **Release** workflow builds the bundle and attaches `ha-custom-cards.js` to the release, which is what the Marketplace installs (configured via `hacs.json`, which the Marketplace still uses).
 
 ## License
 

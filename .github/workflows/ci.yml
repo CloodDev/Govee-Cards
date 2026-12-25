@@ -19,7 +19,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
-  hacs:
+  marketplace:
+    name: Marketplace validation
     runs-on: ubuntu-latest
     steps:
       - uses: hacs/action@main
