@@ -9,7 +9,7 @@ const dev = process.env.SERVE === "true";
 export default {
   input: "src/index.ts",
   output: {
-    file: "dist/ha-custom-cards.js",
+    file: "dist/govee-cards.js",
     format: "es",
     sourcemap: dev,
     inlineDynamicImports: true,
