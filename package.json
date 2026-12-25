@@ -1,6 +1,6 @@
 {
   "name": "govee-cards",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Custom Lovelace cards for controlling Govee lights in Home Assistant",
   "type": "module",
   "private": true,
