@@ -2,12 +2,14 @@ import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { HassEntity, HomeAssistant, LovelaceCard, LovelaceCardEditor } from "../../types";
 import { registerCustomCard } from "../../utils";
-import { DEFAULT_COLORS, type GoveeLightCardConfig } from "./config";
+import type { GoveeLightCardConfig } from "./config";
 import "./govee-light-editor";
 
 const CARD_TYPE = "govee-light-card";
 const COLOR_MODES = ["hs", "xy", "rgb", "rgbw", "rgbww"];
 const BRIGHTNESS_MODES = [...COLOR_MODES, "brightness", "color_temp", "white"];
+/** Keep the dragged value briefly so sliders don't jump back before HA reports the new state. */
+const SETTLE_MS = 1500;
 
 registerCustomCard({
   type: CARD_TYPE,
@@ -15,24 +17,16 @@ registerCustomCard({
   description: "Control a Govee (or any RGB) light: on/off, colour and brightness.",
 });
 
-type RGB = [number, number, number];
-
-const hexToRgb = (hex: string): RGB => {
-  const h = hex.replace("#", "");
-  const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
-  const n = parseInt(full, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-};
-
-const rgbToHex = ([r, g, b]: RGB): string =>
-  "#" + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
-
 @customElement(CARD_TYPE)
 export class GoveeLightCard extends LitElement implements LovelaceCard {
   @property({ attribute: false }) public hass?: HomeAssistant;
   @state() private _config?: GoveeLightCardConfig;
-  /** Brightness % while the user is dragging the slider (overrides entity state). */
+  /** Values while the user is dragging a slider (override entity state). */
   @state() private _dragBrightness?: number;
+  @state() private _dragHue?: number;
+
+  private _brightnessTimer?: number;
+  private _hueTimer?: number;
 
   public static getConfigElement(): LovelaceCardEditor {
     return document.createElement(`${CARD_TYPE}-editor`) as LovelaceCardEditor;
@@ -55,7 +49,9 @@ export class GoveeLightCard extends LitElement implements LovelaceCard {
   }
 
   protected shouldUpdate(changed: PropertyValues): boolean {
-    if (changed.has("_config") || changed.has("_dragBrightness")) return true;
+    if (changed.has("_config") || changed.has("_dragBrightness") || changed.has("_dragHue")) {
+      return true;
+    }
     const oldHass = changed.get("hass") as HomeAssistant | undefined;
     if (!oldHass || !this._config) return true;
     return oldHass.states[this._config.entity] !== this.hass?.states[this._config.entity];
@@ -80,9 +76,18 @@ export class GoveeLightCard extends LitElement implements LovelaceCard {
     return typeof b === "number" ? Math.max(1, Math.round((b / 255) * 100)) : 0;
   }
 
-  private _currentRgb(stateObj: HassEntity): RGB | undefined {
+  private _hue(stateObj: HassEntity): number {
+    const hs = stateObj.attributes.hs_color;
+    return Array.isArray(hs) && typeof hs[0] === "number" ? Math.round(hs[0]) : 0;
+  }
+
+  private _accent(stateObj: HassEntity): string {
+    if (stateObj.state !== "on") return "var(--disabled-text-color, #888)";
+    if (this._dragHue !== undefined) return `hsl(${this._dragHue}, 100%, 50%)`;
     const rgb = stateObj.attributes.rgb_color;
-    return Array.isArray(rgb) && rgb.length === 3 ? (rgb as RGB) : undefined;
+    return Array.isArray(rgb) && rgb.length === 3
+      ? `rgb(${rgb.join(",")})`
+      : "var(--state-light-on-color, #ffc107)";
   }
 
   private _turnOn(data: Record<string, unknown> = {}): void {
@@ -96,18 +101,23 @@ export class GoveeLightCard extends LitElement implements LovelaceCard {
   }
 
   private _onBrightnessInput(ev: Event): void {
+    clearTimeout(this._brightnessTimer);
     this._dragBrightness = Number((ev.target as HTMLInputElement).value);
   }
 
   private _onBrightnessChange(ev: Event): void {
-    const pct = Number((ev.target as HTMLInputElement).value);
-    this._turnOn({ brightness_pct: pct });
-    // Keep the dragged value briefly so the slider doesn't jump back before HA updates.
-    setTimeout(() => (this._dragBrightness = undefined), 1500);
+    this._turnOn({ brightness_pct: Number((ev.target as HTMLInputElement).value) });
+    this._brightnessTimer = window.setTimeout(() => (this._dragBrightness = undefined), SETTLE_MS);
   }
 
-  private _setColor(hex: string): void {
-    this._turnOn({ rgb_color: hexToRgb(hex) });
+  private _onHueInput(ev: Event): void {
+    clearTimeout(this._hueTimer);
+    this._dragHue = Number((ev.target as HTMLInputElement).value);
+  }
+
+  private _onHueChange(ev: Event): void {
+    this._turnOn({ hs_color: [Number((ev.target as HTMLInputElement).value), 100] });
+    this._hueTimer = window.setTimeout(() => (this._dragHue = undefined), SETTLE_MS);
   }
 
   // ---- render -------------------------------------------------------------
@@ -123,18 +133,15 @@ export class GoveeLightCard extends LitElement implements LovelaceCard {
     const isOn = stateObj.state === "on";
     const unavailable = stateObj.state === "unavailable";
     const name = this._config.name ?? stateObj.attributes.friendly_name ?? stateObj.entity_id;
-    const rgb = this._currentRgb(stateObj);
-    const accent = isOn ? (rgb ? `rgb(${rgb.join(",")})` : "var(--state-light-on-color, #ffc107)") : "var(--disabled-text-color, #888)";
     const brightness = this._dragBrightness ?? this._brightnessPct(stateObj);
+    const hue = this._dragHue ?? this._hue(stateObj);
     const stateText = unavailable ? "Unavailable" : isOn ? (brightness ? `On · ${brightness}%` : "On") : "Off";
 
     const showBrightness = this._config.show_brightness !== false && this._supportsBrightness(stateObj);
     const showColor = this._config.show_color !== false && this._supportsColor(stateObj);
-    const colors = this._config.colors?.length ? this._config.colors : DEFAULT_COLORS;
-    const currentHex = rgb ? rgbToHex(rgb) : "#ffffff";
 
     return html`
-      <ha-card style="--accent: ${accent}" class=${isOn ? "on" : "off"}>
+      <ha-card style="--accent: ${this._accent(stateObj)}">
         <div class="header">
           <button class="icon-btn" @click=${this._toggle} ?disabled=${unavailable} title="Toggle">
             <ha-state-icon .hass=${this.hass} .stateObj=${stateObj}></ha-state-icon>
@@ -151,46 +158,34 @@ export class GoveeLightCard extends LitElement implements LovelaceCard {
 
         ${showBrightness
           ? html`
-              <div class="row">
-                <ha-icon icon="mdi:brightness-6"></ha-icon>
-                <input
-                  class="brightness"
-                  type="range"
-                  min="1"
-                  max="100"
-                  .value=${String(brightness || 1)}
-                  style="--pct: ${brightness}%"
-                  ?disabled=${unavailable}
-                  @input=${this._onBrightnessInput}
-                  @change=${this._onBrightnessChange}
-                />
-                <span class="pct">${isOn ? `${brightness}%` : "–"}</span>
-              </div>
+              <input
+                class="slider brightness"
+                type="range"
+                min="1"
+                max="100"
+                aria-label="Brightness"
+                .value=${String(brightness || 1)}
+                style="--pct: ${isOn ? brightness : 0}%"
+                ?disabled=${unavailable}
+                @input=${this._onBrightnessInput}
+                @change=${this._onBrightnessChange}
+              />
             `
           : nothing}
-
         ${showColor
           ? html`
-              <div class="colors">
-                ${colors.map(
-                  (c) => html`<button
-                    class="swatch ${isOn && currentHex.toLowerCase() === c.toLowerCase() ? "active" : ""}"
-                    style="background: ${c}"
-                    title=${c}
-                    ?disabled=${unavailable}
-                    @click=${() => this._setColor(c)}
-                  ></button>`,
-                )}
-                <label class="swatch custom" title="Custom colour">
-                  <ha-icon icon="mdi:palette"></ha-icon>
-                  <input
-                    type="color"
-                    .value=${currentHex}
-                    ?disabled=${unavailable}
-                    @change=${(e: Event) => this._setColor((e.target as HTMLInputElement).value)}
-                  />
-                </label>
-              </div>
+              <input
+                class="slider hue"
+                type="range"
+                min="0"
+                max="360"
+                aria-label="Colour"
+                .value=${String(hue)}
+                style="--hue: ${hue}"
+                ?disabled=${unavailable}
+                @input=${this._onHueInput}
+                @change=${this._onHueChange}
+              />
             `
           : nothing}
       </ha-card>
@@ -202,12 +197,13 @@ export class GoveeLightCard extends LitElement implements LovelaceCard {
       padding: 16px;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 12px;
     }
     .header {
       display: flex;
       align-items: center;
       gap: 12px;
+      margin-bottom: 4px;
     }
     .icon-btn {
       flex: none;
@@ -218,9 +214,8 @@ export class GoveeLightCard extends LitElement implements LovelaceCard {
       cursor: pointer;
       display: grid;
       place-items: center;
-      color: var(--accent);
       background: color-mix(in srgb, var(--accent) 20%, transparent);
-      transition: background 0.3s, color 0.3s;
+      transition: background 0.3s;
     }
     .icon-btn ha-state-icon {
       --mdc-icon-size: 28px;
@@ -287,93 +282,78 @@ export class GoveeLightCard extends LitElement implements LovelaceCard {
       cursor: not-allowed;
     }
 
-    /* brightness */
-    .row {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      color: var(--secondary-text-color);
-    }
-    .pct {
-      width: 3em;
-      text-align: right;
-      font-variant-numeric: tabular-nums;
-    }
-    .brightness {
-      flex: 1;
+    /* Home Assistant style sliders (like the tile card / more-info controls) */
+    .slider {
       -webkit-appearance: none;
       appearance: none;
-      height: 10px;
-      border-radius: 5px;
+      width: 100%;
+      height: 42px;
+      margin: 0;
+      border-radius: 12px;
       outline: none;
       cursor: pointer;
+      overflow: hidden;
+    }
+    .slider:focus-visible {
+      box-shadow: 0 0 0 2px var(--primary-text-color);
+    }
+    .slider:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 4px;
+      height: 22px;
+      border-radius: 2px;
+      background: #fff;
+      box-shadow: 0 0 3px rgba(0, 0, 0, 0.5);
+    }
+    .slider::-moz-range-thumb {
+      width: 4px;
+      height: 22px;
+      border: none;
+      border-radius: 2px;
+      background: #fff;
+      box-shadow: 0 0 3px rgba(0, 0, 0, 0.5);
+    }
+
+    .brightness {
       background: linear-gradient(
         to right,
         var(--accent) 0%,
         var(--accent) var(--pct),
-        var(--divider-color, rgba(127, 127, 127, 0.3)) var(--pct)
+        color-mix(in srgb, var(--accent) 20%, transparent) var(--pct)
       );
     }
-    .brightness::-webkit-slider-thumb {
-      -webkit-appearance: none;
+
+    .hue {
+      background: linear-gradient(
+        to right,
+        hsl(0, 100%, 50%),
+        hsl(60, 100%, 50%),
+        hsl(120, 100%, 50%),
+        hsl(180, 100%, 50%),
+        hsl(240, 100%, 50%),
+        hsl(300, 100%, 50%),
+        hsl(360, 100%, 50%)
+      );
+    }
+    .hue::-webkit-slider-thumb {
       width: 22px;
       height: 22px;
       border-radius: 50%;
-      background: #fff;
-      border: 2px solid var(--accent);
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+      border: 3px solid #fff;
+      background: hsl(var(--hue), 100%, 50%);
     }
-    .brightness::-moz-range-thumb {
-      width: 18px;
-      height: 18px;
+    .hue::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
       border-radius: 50%;
-      background: #fff;
-      border: 2px solid var(--accent);
+      border: 3px solid #fff;
+      background: hsl(var(--hue), 100%, 50%);
     }
 
-    /* colours */
-    .colors {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-    }
-    .swatch {
-      width: 32px;
-      height: 32px;
-      border-radius: 50%;
-      border: 2px solid var(--divider-color, rgba(127, 127, 127, 0.3));
-      cursor: pointer;
-      padding: 0;
-      transition: transform 0.15s;
-    }
-    .swatch:hover:not(:disabled) {
-      transform: scale(1.12);
-    }
-    .swatch.active {
-      outline: 3px solid var(--primary-text-color);
-      outline-offset: 2px;
-    }
-    .swatch.custom {
-      position: relative;
-      display: grid;
-      place-items: center;
-      box-sizing: border-box;
-      background: conic-gradient(red, yellow, lime, aqua, blue, magenta, red);
-      color: #fff;
-      --mdc-icon-size: 18px;
-    }
-    .swatch.custom input {
-      position: absolute;
-      inset: 0;
-      opacity: 0;
-      cursor: pointer;
-      width: 100%;
-      height: 100%;
-    }
-    button:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
     .warning {
       color: var(--error-color);
     }
